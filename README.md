@@ -92,3 +92,9 @@ testdata/                 テストデータ
 ## ライセンス
 
 [MIT License](LICENSE)
+
+配布バイナリに含まれるサードパーティ製ソフトウェア（Fyne、GLFW、Go 標準ライブラリ、Windows 版の mingw-w64 ランタイムなど）のライセンスは [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) にまとめています。依存を更新したら、ビルドしたバイナリを渡して作り直してください。
+
+```bash
+python3 scripts/gen_third_party_licenses.py --mingw-copyright /usr/share/doc/mingw-w64-common/copyright bin/hatake-icon-editor.exe bin/hatake-icon-editor > THIRD_PARTY_LICENSES.txt
+```
