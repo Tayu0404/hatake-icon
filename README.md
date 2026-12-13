@@ -88,3 +88,7 @@ internal/editor/          編集状態・ツール・Undo 履歴（UI 非依存�
 internal/ui/              Fyne の画面
 testdata/                 テストデータ
 ```
+
+## ライセンス
+
+[MIT License](LICENSE)
