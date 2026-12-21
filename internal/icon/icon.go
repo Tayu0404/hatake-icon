@@ -1,5 +1,5 @@
 // Package icon は hatake-icon 形式（32×32・16 色）の読み書きを行う。
-// 保存データの 180 度回転はこのパッケージの中だけで扱い、
+// 保存データの上下反転はこのパッケージの中だけで扱い、
 // Icon 型は常に画面上の向きでピクセルを持つ。
 package icon
 
@@ -149,7 +149,7 @@ func Decode(s string) (*Icon, DecodeInfo, error) {
 			} else {
 				v >>= 4
 			}
-			x, y := Size-1-sx, Size-1-sy
+			x, y := sx, Size-1-sy
 			if on {
 				ic.Pixels[y][x] = int8(v)
 			} else {
@@ -175,7 +175,7 @@ func (ic *Icon) Bytes() []byte {
 			if v < 0 || v >= NColors {
 				continue // 透過：マスク 0、ピクセル値 0
 			}
-			sx, sy := Size-1-x, Size-1-y
+			sx, sy := x, Size-1-y
 			b[offMask+sy*4+sx/8] |= 1 << (sx % 8)
 			if sx%2 == 0 {
 				b[offPixels+sy*16+sx/2] |= byte(v)

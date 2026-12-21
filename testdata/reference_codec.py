@@ -7,7 +7,7 @@
   51-178  : 透過マスク 1bit/px（1行4バイト、下位ビットが左）
   179-690 : ピクセル 4bit/px（1行16バイト、下位ニブルが左）
   691-694 : チェックサム = 0-690 の FNV-1a 32bit（リトルエンディアン）
-画像は180度回転した状態で保存されている。
+画像は上下反転した状態で保存されている（行は下から上、列は左から右）。
 """
 import base64
 
@@ -38,13 +38,13 @@ def decode(s: str):
             on = mask[y * 4 + x // 8] >> (x % 8) & 1
             row.append(i if on else None)
         grid.append(row)
-    grid = [r[::-1] for r in grid[::-1]]  # 180度回転して正しい向きへ
+    grid = grid[::-1]  # 上下反転して正しい向きへ
     return pal, grid, ok
 
 
 def encode(pal, grid) -> str:
     """grid: 32x32 の2次元リスト。値はパレット番号(0-15) か None(透過)"""
-    grid = [r[::-1] for r in grid[::-1]]
+    grid = grid[::-1]
     out = bytearray([1, 32, 32])
     for c in pal:
         out += bytes(c)

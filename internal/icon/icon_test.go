@@ -200,14 +200,45 @@ func TestTransparentWritesZero(t *testing.T) {
 	ic.Pixels[0][0] = 5
 	b := ic.Bytes()
 	for i := offPixels; i < offChecksum; i++ {
-		// 画面 (0,0) → 保存 (31,31)：最後の行の最後のバイトの上位ニブル
+		// 画面 (0,0) → 保存 (0,31)：最後の行の最初のバイトの下位ニブル
 		want := byte(0)
-		if i == offPixels+31*16+15 {
-			want = 0x50
+		if i == offPixels+31*16 {
+			want = 0x05
 		}
 		if b[i] != want {
 			t.Fatalf("byte %d = %#x, want %#x", i, b[i], want)
 		}
+	}
+}
+
+// 向きがゲームの表示と一致する（issue #1）。
+// 左右の誤りは往復テストでは打ち消し合うので、左右非対称な絵の見た目で確かめる。
+func TestOrientationMatchesGame(t *testing.T) {
+	// count は色 v のピクセル数を、上半分の左右それぞれで数える
+	count := func(name string, v int8) (left, right int) {
+		ic, _, err := Decode(readSample(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := 0; y < Size/2; y++ {
+			for x := 0; x < Size; x++ {
+				if ic.Pixels[y][x] != v {
+					continue
+				}
+				if x < Size/2 {
+					left++
+				} else {
+					right++
+				}
+			}
+		}
+		return left, right
+	}
+	if l, r := count("carrot_legacy", 4); r <= l {
+		t.Errorf("ニンジンの葉が右上にありません: 左 %d、右 %d", l, r)
+	}
+	if l, r := count("tomato", 1); l <= r {
+		t.Errorf("トマトのハイライトが左にありません: 左 %d、右 %d", l, r)
 	}
 }
 
