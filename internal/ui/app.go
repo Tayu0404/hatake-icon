@@ -2,11 +2,12 @@
 package ui
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/png"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -33,6 +34,7 @@ type App struct {
 
 	fileURI  fyne.URI // 開いている／保存した .txt
 	fileName string
+	picking  bool // ファイルダイアログを出している間 true
 
 	cnv        *pixelCanvas
 	preview1   *canvas.Image
@@ -49,7 +51,7 @@ type App struct {
 	posLabel   *widget.Label
 }
 
-// Run はアプリを起動する。path が空でなければその .txt を開く。
+// Run はアプリを起動する。path が空でなければそのファイル（.txt か画像）を開く。
 func Run(a fyne.App, path string) {
 	ui := newApp(a, path)
 	ui.win.ShowAndRun()
@@ -63,8 +65,9 @@ func newApp(a fyne.App, path string) *App {
 	ui.win.SetCloseIntercept(func() {
 		ui.confirmDiscard("終了", func() { ui.win.Close() })
 	})
+	ui.win.SetOnDropped(ui.dropped)
 	if path != "" {
-		ui.openPath(path)
+		ui.openAny(path)
 	}
 	ui.refreshAll()
 	return ui
@@ -188,7 +191,7 @@ func (ui *App) build() {
 		widget.NewButtonWithIcon("文字列をコピー", theme.ContentCopyIcon(), ui.copyString),
 		widget.NewSeparator(),
 		widget.NewButtonWithIcon("PNG 書き出し…", theme.DownloadIcon(), ui.exportPNG),
-		widget.NewButtonWithIcon("PNG 取り込み…", theme.UploadIcon(), ui.importPNG),
+		widget.NewButtonWithIcon("画像 取り込み…", theme.UploadIcon(), ui.importImage),
 	)
 
 	// 下：文字列欄
@@ -425,24 +428,9 @@ func (ui *App) copyString() {
 
 // ---- ファイル ----
 
-var txtFilter = storage.NewExtensionFileFilter([]string{".txt"})
-var pngFilter = storage.NewExtensionFileFilter([]string{".png"})
-
 func (ui *App) openDialog() {
-	ui.confirmDiscard("開く", func() {
-		d := dialog.NewFileOpen(func(r fyne.URIReadCloser, err error) {
-			if err != nil {
-				dialog.ShowError(err, ui.win)
-				return
-			}
-			if r == nil {
-				return
-			}
-			defer r.Close()
-			ui.openReader(r, r.URI())
-		}, ui.win)
-		d.SetFilter(txtFilter)
-		d.Show()
+	ui.pickFile(textKind, func(path string) {
+		ui.confirmDiscard("開く", func() { ui.openPath(path) })
 	})
 }
 
@@ -454,6 +442,7 @@ func (ui *App) openPath(path string) {
 		return
 	}
 	defer r.Close()
+	ui.rememberDir(textKind, path)
 	ui.openReader(r, u)
 }
 
@@ -479,50 +468,30 @@ func (ui *App) save() {
 		ui.saveAs()
 		return
 	}
-	w, err := storage.Writer(ui.fileURI)
-	if err != nil {
-		dialog.ShowError(err, ui.win)
-		return
-	}
-	ui.writeTo(w, ui.fileURI)
+	ui.saveTo(ui.fileURI.Path())
 }
 
 func (ui *App) saveAs() {
-	d := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
-		if err != nil {
-			dialog.ShowError(err, ui.win)
-			return
-		}
-		if w == nil {
-			return
-		}
-		ui.writeTo(w, w.URI())
-	}, ui.win)
-	d.SetFilter(txtFilter)
 	name := ui.fileName
 	if name == "" {
 		name = "icon.txt"
 	}
-	d.SetFileName(name)
-	d.Show()
+	ui.pickSave(textKind, "名前を付けて保存", name, ui.saveTo)
 }
 
-func (ui *App) writeTo(w fyne.URIWriteCloser, u fyne.URI) {
-	_, err := io.WriteString(w, ui.ed.Icon.Encode()+"\n")
-	if cerr := w.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+func (ui *App) saveTo(path string) {
+	if err := os.WriteFile(path, []byte(ui.ed.Icon.Encode()+"\n"), 0o644); err != nil {
 		dialog.ShowError(err, ui.win)
 		return
 	}
+	ui.rememberDir(textKind, path)
 	ui.ed.MarkSaved()
-	ui.fileURI, ui.fileName = u, u.Name()
-	ui.setStatus("%s に保存しました。", u.Name())
+	ui.fileURI, ui.fileName = storage.NewFileURI(path), filepath.Base(path)
+	ui.setStatus("%s に保存しました。", ui.fileName)
 	ui.refreshAll()
 }
 
-// ---- PNG ----
+// ---- 画像 ----
 
 func (ui *App) exportPNG() {
 	scales := make([]string, len(icon.ValidScales))
@@ -538,57 +507,49 @@ func (ui *App) exportPNG() {
 				return
 			}
 			scale := icon.ValidScales[sel.SelectedIndex()]
-			d := dialog.NewFileSave(func(w fyne.URIWriteCloser, err error) {
-				if err != nil {
-					dialog.ShowError(err, ui.win)
-					return
-				}
-				if w == nil {
-					return
-				}
-				err = ui.ed.Icon.WritePNG(w, scale)
-				if cerr := w.Close(); err == nil {
-					err = cerr
-				}
-				if err != nil {
-					dialog.ShowError(err, ui.win)
-					return
-				}
-				ui.setStatus("%s に書き出しました（%d 倍）。", w.URI().Name(), scale)
-			}, ui.win)
-			d.SetFilter(pngFilter)
-			base := "icon"
+			name := "icon"
 			if ui.fileName != "" {
-				base = strings.TrimSuffix(ui.fileName, filepath.Ext(ui.fileName))
+				name = strings.TrimSuffix(ui.fileName, filepath.Ext(ui.fileName))
 			}
-			if scale == 1 {
-				d.SetFileName(base + ".png")
-			} else {
-				d.SetFileName(fmt.Sprintf("%s@%dx.png", base, scale))
+			if scale != 1 {
+				name = fmt.Sprintf("%s@%dx", name, scale)
 			}
-			d.Show()
+			ui.pickSave(pngKind, "PNG を書き出す", name+".png", func(path string) { ui.writePNG(path, scale) })
 		}, ui.win)
 }
 
-func (ui *App) importPNG() {
-	d := dialog.NewFileOpen(func(r fyne.URIReadCloser, err error) {
-		if err != nil {
-			dialog.ShowError(err, ui.win)
-			return
-		}
-		if r == nil {
-			return
-		}
-		defer r.Close()
-		img, _, err := image.Decode(r)
-		if err != nil {
-			dialog.ShowError(fmt.Errorf("画像を読み込めません: %w", err), ui.win)
-			return
-		}
-		ui.showImportDialog(img, r.URI().Name())
-	}, ui.win)
-	d.SetFilter(pngFilter)
-	d.Show()
+func (ui *App) writePNG(path string, scale int) {
+	// 先に変換を済ませ、失敗したときに元のファイルを壊さないようにする
+	var buf bytes.Buffer
+	err := ui.ed.Icon.WritePNG(&buf, scale)
+	if err == nil {
+		err = os.WriteFile(path, buf.Bytes(), 0o644)
+	}
+	if err != nil {
+		dialog.ShowError(err, ui.win)
+		return
+	}
+	ui.rememberDir(pngKind, path)
+	ui.setStatus("%s に書き出しました（%d 倍）。", filepath.Base(path), scale)
+}
+
+func (ui *App) importImage() { ui.pickFile(imageKind, ui.importPath) }
+
+// importPath は画像ファイルを読み、取り込みの確認画面を出す。
+func (ui *App) importPath(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		dialog.ShowError(err, ui.win)
+		return
+	}
+	defer f.Close()
+	img, err := icon.DecodeImage(f)
+	if err != nil {
+		dialog.ShowError(fmt.Errorf("%s を読み込めません: %w", filepath.Base(path), err), ui.win)
+		return
+	}
+	ui.rememberDir(imageKind, path)
+	ui.showImportDialog(img, filepath.Base(path))
 }
 
 func (ui *App) showImportDialog(img image.Image, name string) {
@@ -642,7 +603,7 @@ func (ui *App) showImportDialog(img image.Image, name string) {
 		widget.NewLabel("アルファ 128 未満は透過になります。"),
 	)
 	content := container.NewHBox(form, container.NewStack(bg, prev))
-	dialog.ShowCustomConfirm("PNG 取り込み", "取り込む", "キャンセル", content, func(ok bool) {
+	dialog.ShowCustomConfirm("画像 取り込み", "取り込む", "キャンセル", content, func(ok bool) {
 		if !ok || result == nil {
 			return
 		}
